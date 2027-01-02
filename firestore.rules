@@ -1,0 +1,89 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Le patron. Collez ici son identifiant (il s'affiche dans l'application après « Créer un compte »).
+    // C'est la seule chose à modifier dans ce fichier.
+    function fondateurs() {
+      return ["UID_DU_PATRON"];
+    }
+    function fondateur() {
+      return request.auth != null && request.auth.uid in fondateurs();
+    }
+
+    // Les autres personnes sont acceptées depuis la page Techs de l'application.
+    function fiche() {
+      return get(/databases/$(database)/documents/membres/$(request.auth.uid)).data;
+    }
+    function actif() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/membres/$(request.auth.uid))
+        && fiche().etat == 'actif';
+    }
+    function admin()  { return fondateur() || (actif() && fiche().role == 'admin'); }
+    function equipe() { return fondateur() || actif(); }
+    // Droits en plus, cochés par un administrateur dans la page Techs.
+    function factures() { return admin() || (actif() && fiche().get('fact', false) == true); }
+    function stock()    { return admin() || (actif() && fiche().get('stock', false) == true); }
+
+    // Chacun peut demander un compte, mais seul un administrateur peut l'accepter.
+    match /membres/{id} {
+      allow read: if request.auth != null && (request.auth.uid == id || equipe());
+      allow create: if request.auth != null && request.auth.uid == id
+        && request.resource.data.keys().hasOnly(['nom', 'poste', 'email', 'etat', 'role', 'at'])
+        && request.resource.data.etat == 'attente'
+        && request.resource.data.role == 'equipe'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.nom is string && request.resource.data.nom.size() <= 60
+        && request.resource.data.poste is string && request.resource.data.poste.size() <= 60
+        && request.resource.data.at is number;
+      // Personne d'autre ne peut suspendre ou changer le patron.
+      allow update, delete: if fondateur() || (admin() && !(id in fondateurs()));
+    }
+
+    // L'équipe ajoute et modifie. Seul un administrateur supprime.
+    match /clients/{id}   { allow read, create, update: if equipe(); allow delete: if admin(); }
+    match /repairs/{id} {
+      allow read, create: if equipe();
+      // Le numéro d'une fiche ne change jamais.
+      allow update: if equipe() && request.resource.data.get('no', '') == resource.data.get('no', '');
+      allow delete: if admin();
+    }
+    match /parts/{id} {
+      allow read: if equipe();
+      allow create: if stock();
+      // Le droit « Factures » seul ne change que la quantité vendue.
+      allow update: if stock() || (factures()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vente', 'upd', 'modif']));
+      allow delete: if admin();
+    }
+    // Une photo est une image JPEG réduite ; elle ne se remplace pas.
+    match /photos/{id} {
+      allow read, delete: if equipe();
+      allow create: if equipe() && request.resource.data.src is string
+        && request.resource.data.src.size() < 900000
+        && request.resource.data.src[0:23] == 'data:image/jpeg;base64,';
+    }
+    // Un compteur ne fait que monter : deux fiches n'ont jamais le même numéro.
+    match /compteurs/{id} {
+      allow read: if equipe();
+      allow create: if equipe() && request.resource.data.n is int && request.resource.data.n > 0;
+      allow update: if equipe() && request.resource.data.n is int && request.resource.data.n > resource.data.n;
+    }
+
+    // Seul un administrateur change les réglages et le logo.
+    match /config/{id} {
+      allow read: if equipe();
+      allow write: if admin();
+    }
+
+    // Une facture ou un avoir émis ne se supprime pas, et seuls ses paiements peuvent changer.
+    match /invoices/{id} {
+      allow read, create: if factures();
+      allow update: if factures() && (
+        resource.data.no == '' || resource.data.kind == 'devis'
+        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['payments', 'upd', 'modif']));
+      allow delete: if factures() && (resource.data.no == '' || resource.data.kind == 'devis');
+    }
+  }
+}
