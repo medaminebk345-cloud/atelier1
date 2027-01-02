@@ -5,7 +5,7 @@ service cloud.firestore {
     // Le patron. Collez ici son identifiant (il s'affiche dans l'application après « Créer un compte »).
     // C'est la seule chose à modifier dans ce fichier.
     function fondateurs() {
-      return ["UID_DU_PATRON"];
+      return ["CN47TP28UzVbiP71Cmfe0Zafk033"];
     }
     function fondateur() {
       return request.auth != null && request.auth.uid in fondateurs();
